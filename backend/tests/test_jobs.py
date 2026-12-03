@@ -1,0 +1,206 @@
+import json
+from pathlib import Path
+import pytest
+from fastapi.testclient import TestClient
+from app.main import app
+from app.models import Base, engine, Session, Job, Task
+from app.api import routes
+from app.services import jobs
+from app.api.schemas import ScanRequest
+
+
+class Pipeline:
+    def incr(self, *_): return self
+    def expire(self, *_): return self
+    async def execute(self): return [1, True]
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_): pass
+
+
+@pytest.fixture
+def client(monkeypatch):
+    import app.main as main
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(main.rate_cache, 'pipeline', lambda **_: Pipeline())
+    monkeypatch.setattr(routes, 'wake_dispatcher', lambda: None)
+    monkeypatch.setattr(jobs, 'wake_dispatcher', lambda: None)
+    with TestClient(app) as c: yield c
+
+
+def test_job_lifecycle(client):
+    response = client.post('/api/jobs', json={'urls': ['https://youtu.be/a', 'https://youtu.be/b', 'https://youtu.be/a']})
+    assert response.status_code == 201
+    data = response.json()
+    assert data['total'] == 2
+    id = data['id']
+    assert client.post(f'/api/jobs/{id}/pause').json()['status'] == 'paused'
+    assert all(t['status'] == 'paused' for t in client.get(f'/api/jobs/{id}').json()['tasks'])
+    assert client.post(f'/api/jobs/{id}/resume').json()['status'] == 'queued'
+    task = data['tasks'][0]['id']
+    assert client.post(f'/api/tasks/{task}/cancel').json()['status'] == 'cancelled'
+    assert client.post(f'/api/jobs/{id}/cancel').json()['status'] == 'cancelled'
+    assert client.get('/api/jobs?status=history&platform=youtube').json()['items'][0]['id'] == id
+    assert client.get(f'/api/jobs/{id}/zip').status_code == 404
+    assert client.get(f'/api/files/{task}').status_code == 404
+
+
+def test_invalid_batch_is_atomic(client):
+    assert client.post('/api/jobs', json={'urls': ['https://youtu.be/a', 'https://localhost/secret']}).status_code == 422
+    assert client.get('/api/jobs').json()['items'] == []
+    assert client.post('/api/jobs', json={'urls': ['https://youtube.com/@abc']}).status_code == 422
+
+
+def test_retry_failed_task(client):
+    data = client.post('/api/jobs', json={'urls': ['https://youtu.be/a']}).json()
+    with Session() as db:
+        t = db.get(Task, data['tasks'][0]['id'])
+        t.status, t.error, t.attempts = 'failed', 'Network failure', 4
+        t.job.status = 'failed'
+        db.commit()
+    result = client.post(f'/api/jobs/{data["id"]}/retry').json()
+    assert result['tasks'][0]['status'] == 'queued'
+    assert result['tasks'][0]['attempts'] == 0
+
+
+def test_scan_filters_and_pagination(client, monkeypatch):
+    monkeypatch.setattr(routes, 'expand_url', lambda _: ('youtube', 'channel', 'https://youtube.com/@abc'))
+    monkeypatch.setattr(routes.EXTRACTORS['youtube'], 'scan', lambda *args: {'entries': [
+        {'id': 'a', 'url': 'https://youtu.be/a', 'upload_date': '20260301', 'duration': 100, 'view_count': 1000},
+        {'id': 'b', 'url': 'https://youtu.be/b', 'upload_date': None, 'duration': None},
+        {'id': 'c', 'url': 'https://youtu.be/c', 'upload_date': '20200101', 'duration': 100},
+    ]})
+    result = client.post('/api/channel/scan', json={'url': 'https://youtube.com/@abc', 'page_size': 2, 'filters': {'max_count': 5, 'date_from': '2026-01-01'}}).json()
+    assert len(result['items']) == 1 and result['has_more']
+    assert 'upload_date' in result['unknown_fields']
+
+
+def test_cookie_security(client):
+    assert client.post('/api/cookies/youtube', files={'file': ('cookies.txt', b'secret')}).status_code == 422
+    malicious = b'# Netscape HTTP Cookie File\n.evil.com\tTRUE\t/\tTRUE\t2000000000\tsid\tsecret\n'
+    assert client.post('/api/cookies/youtube', files={'file': ('cookies.txt', malicious)}).status_code == 422
+    valid = malicious.replace(b'.evil.com', b'.youtube.com')
+    assert client.post('/api/cookies/youtube', files={'file': ('cookies.txt', valid)}).status_code == 200
+    result = client.get('/api/settings')
+    assert result.json()['cookies']['youtube']
+    assert 'secret' not in result.text
+    assert client.delete('/api/cookies/youtube').status_code == 200
+
+
+def test_settings_and_path_traversal(client):
+    assert client.put('/api/settings', json={'download_dir': '../cookies'}).status_code == 422
+    assert client.put('/api/settings', json={'filename_template': '../{id}.{ext}'}).status_code == 422
+    assert client.put('/api/settings', json={'concurrency': 3, 'proxy': 'http://user:secret@proxy.example:8080'}).status_code == 200
+    assert 'secret' not in client.get('/api/settings').text
+
+
+def test_mock_download_and_zip(client, monkeypatch):
+    from app.workers import tasks
+    from app.config import config
+    import subprocess
+    import sys
+    class Lock:
+        def acquire(self, **_): return True
+        def release(self): pass
+        def extend(self, *_args, **_kwargs): pass
+    monkeypatch.setattr(tasks.cache, 'lock', lambda *args, **kwargs: Lock())
+    data = client.post('/api/jobs', json={'urls': ['https://youtu.be/a']}).json()
+    relative = f'downloads/{data["id"]}/{data["tasks"][0]["id"]}/video.mp4'
+    target = config.data_dir / relative
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b'mock-video-data')
+    def mocked_engine(payload):
+        return subprocess.Popen([sys.executable, '-c', 'import json; print(json.dumps(' + repr({'event': 'complete', 'files': [relative], 'skipped': False}) + '))'], stdout=subprocess.PIPE, text=True, start_new_session=True)
+    monkeypatch.setattr(tasks, 'process', mocked_engine)
+    tasks.download.run(data['tasks'][0]['id'])
+    result = client.get('/api/jobs/' + data['id']).json()
+    assert result['status'] == 'completed'
+    assert result['progress'] == 100
+    assert client.get('/api/files/' + data['tasks'][0]['id']).content == b'mock-video-data'
+    archive = client.get('/api/jobs/' + data['id'] + '/zip')
+    assert archive.status_code == 200 and archive.content.startswith(b'PK')
+
+
+def test_auth_and_csrf(client, monkeypatch):
+    from app.config import config
+    monkeypatch.setattr(config, 'api_token', 'test-token')
+    assert client.get('/api/jobs').status_code == 401
+    assert client.get('/api/jobs', headers={'Authorization': 'Bearer test-token'}).status_code == 200
+    assert client.post('/api/jobs', json={'urls': ['https://youtu.be/a']}, headers={'Authorization': 'Bearer test-token', 'Origin': 'https://evil.example'}).status_code == 403
+    assert client.get('/docs').status_code == 200
+    assert client.get('/api/health').status_code == 200
+
+
+def test_live_worker_pause_stops_process(client, monkeypatch):
+    import subprocess
+    import sys
+    import threading
+    from app.workers import tasks
+    class Lock:
+        def acquire(self, **_): return True
+        def release(self): pass
+        def extend(self, *_args, **_kwargs): pass
+    monkeypatch.setattr(tasks.cache, 'lock', lambda *args, **kwargs: Lock())
+    started = threading.Event()
+    processes = []
+    def mocked_engine(payload):
+        proc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        processes.append(proc)
+        started.set()
+        return proc
+    monkeypatch.setattr(tasks, 'process', mocked_engine)
+    job = client.post('/api/jobs', json={'urls': ['https://youtu.be/a']}).json()
+    thread = threading.Thread(target=tasks.download.run, args=(job['tasks'][0]['id'],))
+    thread.start()
+    assert started.wait(5)
+    assert client.post(f'/api/jobs/{job["id"]}/pause').status_code == 200
+    thread.join(5)
+    assert not thread.is_alive()
+    assert processes[0].poll() is not None
+    assert client.get('/api/jobs/' + job['id']).json()['tasks'][0]['status'] == 'paused'
+
+
+def test_auto_zip_and_retention_cleanup(client, monkeypatch):
+    from app.workers import tasks
+    from app.config import config
+    from app.services.bundles import build_bundle, bundle_path
+    job = client.post('/api/jobs', json={'urls': ['https://youtu.be/a'], 'options': {'zip': True}}).json()
+    task_id = job['tasks'][0]['id']
+    relative = f'downloads/{job["id"]}/{task_id}/test.mp4'
+    file = config.data_dir / relative
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b'video')
+    partial = file.parent / 'leftover.part'
+    partial.write_bytes(b'incomplete')
+    with Session() as db:
+        t = db.get(Task, task_id)
+        t.status, t.files, t.updated_at = 'completed', [relative], '2000-01-01T00:00:00+00:00'
+        t.job.status = 'completed'
+        db.commit()
+    assert build_bundle(job['id']).is_file()
+    assert client.get('/api/jobs/' + job['id'] + '/zip').content.startswith(b'PK')
+    tasks.cleanup.run()
+    assert not file.exists() and not partial.exists() and not bundle_path(job['id']).exists()
+    assert client.get('/api/files/' + task_id).status_code == 404
+
+
+def test_upload_body_limit(client):
+    assert client.post('/api/cookies/youtube', files={'file': ('cookies.txt', b'x' * (2 * 1024 * 1024 + 1))}).status_code == 413
+
+
+def test_retryable_worker_failure(client, monkeypatch):
+    from app.workers import tasks
+    from celery.exceptions import Retry
+    import subprocess
+    import sys
+    class Lock:
+        def acquire(self, **_): return True
+        def release(self): pass
+        def extend(self, *_args, **_kwargs): pass
+    monkeypatch.setattr(tasks.cache, 'lock', lambda *args, **kwargs: Lock())
+    event = {'error': 'Network timed out', 'retryable': True}
+    monkeypatch.setattr(tasks, 'process', lambda _: subprocess.Popen([sys.executable, '-c', 'import json; print(json.dumps(' + repr(event) + '))'], stdout=subprocess.PIPE, text=True, start_new_session=True))
+    job = client.post('/api/jobs', json={'urls': ['https://youtu.be/a']}).json()
+    with pytest.raises(Retry): tasks.download.run(job['tasks'][0]['id'])
+    task = client.get('/api/jobs/' + job['id']).json()['tasks'][0]
+    assert task['status'] == 'scheduled' and task['attempts'] == 1
