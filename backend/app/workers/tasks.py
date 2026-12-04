@@ -107,7 +107,7 @@ def download(self, task_id: str):
                 task_lock.extend(45, replace_ttl=True)
                 slot.extend(45, replace_ttl=True)
                 last_lease = time.monotonic()
-            if time.monotonic() - started > max(3600, settings.max_duration * 4):
+            if settings.max_duration and time.monotonic() - started > max(3600, settings.max_duration * 4):
                 stop(proc)
                 failure = {'error': 'Quá thời gian xử lý / Processing timed out', 'retryable': True}
                 break
@@ -146,7 +146,9 @@ def download(self, task_id: str):
                 if failure.get('retryable') and self.request.retries < 3:
                     t.status, t.error, t.updated_at = 'scheduled', failure['error'], now()
                     db.commit()
-                    raise self.retry(countdown=min(60, 5 * 2 ** self.request.retries))
+                    # Do not hammer a rate-limited caption endpoint at 5/10/20s.
+                    countdown = 60 if '429' in failure['error'] else min(60, 5 * 2 ** self.request.retries)
+                    raise self.retry(countdown=countdown)
                 t.status, t.error, t.speed, t.eta = 'failed', failure['error'], 0, 0
             t.updated_at = now()
             update_job(db, t.job)

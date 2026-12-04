@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import tempfile
-import zipfile
 from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
@@ -196,22 +195,20 @@ def download_zip(job_id: str):
         job = db.get(Job, job_id)
         if not job: raise HTTPException(404)
         if any(t.status in {'queued', 'scheduled', 'downloading', 'paused'} for t in job.tasks): raise HTTPException(409, 'Hãy đợi job hoàn tất / Wait until job finishes')
-        files = [p for t in job.tasks if t.status == 'completed' for p in t.files]
-        if not files: raise HTTPException(404, 'Không có file / No files')
-        from app.services.bundles import bundle_path
+        from app.services.bundles import bundle_entries, bundle_path, cached_bundle_name, write_bundle
+        entries = bundle_entries(job)
+        if not entries: raise HTTPException(404, 'Không có file / No files')
         cached = bundle_path(job_id)
-        if cached.is_file(): return FileResponse(cached, filename=f'vidstudio-{job_id[:8]}.zip')
+        cached_name = cached_bundle_name(cached)
+        if cached_name: return FileResponse(cached, filename=cached_name)
         fd, name = tempfile.mkstemp(suffix='.zip', dir=config.data_dir)
         os.close(fd)
         try:
-            with zipfile.ZipFile(name, 'w', compression=zipfile.ZIP_STORED, allowZip64=True) as archive:
-                for relative in files:
-                    path = contained(config.data_dir, relative)
-                    if path.is_file(): archive.write(path, arcname='/'.join(Path(relative).parts[2:]))
+            filename = write_bundle(name, entries)
         except Exception:
             Path(name).unlink(missing_ok=True)
             raise
-        return FileResponse(name, filename=f'vidstudio-{job_id[:8]}.zip', background=BackgroundTask(Path(name).unlink, missing_ok=True))
+        return FileResponse(name, filename=filename, background=BackgroundTask(Path(name).unlink, missing_ok=True))
 
 
 @router.get('/settings')

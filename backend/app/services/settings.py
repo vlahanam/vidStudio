@@ -12,8 +12,8 @@ class Settings(BaseModel):
     rate_limit_kbps: int = Field(0, ge=0, le=1000000)
     proxy: str = ''
     retention_days: int = Field(30, ge=1, le=3650)
-    max_file_mb: int = Field(2048, ge=1, le=50000)
-    max_duration: int = Field(14400, ge=1, le=604800)
+    max_file_mb: int = Field(0, ge=0, le=50000)
+    max_duration: int = Field(0, ge=0, le=604800)
     filename_template: str = '{platform}/{uploader}/{upload_date}_{title}_{id}.{ext}'
 
     @field_validator('download_dir')

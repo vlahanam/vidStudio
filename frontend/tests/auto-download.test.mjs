@@ -54,7 +54,7 @@ test('failed saves require an explicit retry and never loop automatically', asyn
   assert.equal(attempts, 2);
 });
 
-test('does not download old history, failed jobs, or jobs with only skipped videos', async () => {
+test('does not download old history or finished jobs without files', async () => {
   const queue = new AutomaticZipDownloads(storage());
   const saved = [];
   await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
@@ -74,5 +74,25 @@ test('two tabs sharing storage claim a completed job only once', async () => {
     first.check(async () => job, async j => { await Promise.resolve(); saved.push(j.id); }, unexpectedError),
     second.check(async () => job, async j => saved.push(j.id), unexpectedError),
   ]);
+  assert.deepEqual(saved, [job.id]);
+});
+
+test('downloads successful videos from a failed job exactly once', async () => {
+  const queue = new AutomaticZipDownloads(storage());
+  queue.watch(job.id);
+  const mixed = { ...job, status: 'failed', tasks: [{ files: ['video.mp4', 'thumb.jpg', 'transcript.txt'] }, { files: [] }] };
+  const saved = [];
+  await queue.check(async () => mixed, async j => saved.push(j.id), unexpectedError);
+  await queue.check(async () => mixed, async j => saved.push(j.id), unexpectedError);
+  assert.deepEqual(saved, [job.id]);
+});
+
+test('waits for other tasks to finish before downloading a partial success ZIP', async () => {
+  const queue = new AutomaticZipDownloads(storage());
+  queue.watch(job.id);
+  const saved = [];
+  await queue.check(async () => ({ ...job, status: 'downloading' }), async j => saved.push(j.id), unexpectedError);
+  assert.deepEqual(saved, []);
+  await queue.check(async () => ({ ...job, status: 'failed' }), async j => saved.push(j.id), unexpectedError);
   assert.deepEqual(saved, [job.id]);
 });

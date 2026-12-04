@@ -2,7 +2,7 @@ import pytest
 
 from app.services.errors import (
     ACCESS_DENIED, AUTH_REQUIRED, FORBIDDEN, PO_TOKEN_REQUIRED, REGION,
-    SAFE_MESSAGES, YOUTUBE_AUTH_MISSING, YOUTUBE_AUTH_REJECTED, friendly_error, retryable,
+    SAFE_MESSAGES, SUBTITLE_RATE_LIMIT, RATE_LIMIT, YOUTUBE_AUTH_MISSING, YOUTUBE_AUTH_REJECTED, friendly_error, retryable,
 )
 
 
@@ -34,3 +34,9 @@ def test_authentication_error_never_exposes_original_secrets():
     message = friendly_error('Please sign in: https://example.com/?token=secret; cookies=sensitive',
                              platform='youtube', cookies_available=False)
     assert 'secret' not in message and 'sensitive' not in message
+
+
+def test_caption_rate_limit_is_specific_and_retryable():
+    assert friendly_error("Unable to download video subtitles for 'vi': HTTP Error 429") == SUBTITLE_RATE_LIMIT
+    assert friendly_error('HTTP Error 429: Too Many Requests') == RATE_LIMIT
+    assert retryable(SUBTITLE_RATE_LIMIT) and retryable(RATE_LIMIT)

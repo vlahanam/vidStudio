@@ -121,6 +121,43 @@ def test_mock_download_and_zip(client, monkeypatch):
     assert archive.status_code == 200 and archive.content.startswith(b'PK')
 
 
+def test_zip_timestamp_slug_layout_and_legacy_cache(client, monkeypatch):
+    import io
+    import zipfile
+    from app.config import config
+    from app.services import bundles
+    monkeypatch.setattr(bundles, 'bundle_stamp', lambda: '1024241242026')
+    job = client.post('/api/jobs', json={'urls': ['https://youtu.be/a', 'https://youtu.be/b']}).json()
+    with Session() as db:
+        for entry in job['tasks']:
+            task = db.get(Task, entry['id'])
+            task.title, task.status = 'Yêu một lần đau', 'completed'
+            task.files = []
+            for filename in ('clip.mp4', 'clip.jpg', 'clip.vi.txt'):
+                relative = f'downloads/{job["id"]}/{task.id}/youtube/uploader/{filename}'
+                file = config.data_dir / relative
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_bytes(filename.encode())
+                task.files = task.files + [relative]
+        db.get(Job, job['id']).status = 'completed'
+        db.commit()
+    # An archive cached by the old layout must not be returned unchanged.
+    old = bundles.bundle_path(job['id'])
+    old.parent.mkdir(exist_ok=True)
+    with zipfile.ZipFile(old, 'w') as archive:
+        archive.writestr('old-layout.mp4', b'old')
+    response = client.get(f'/api/jobs/{job["id"]}/zip')
+    assert response.headers['content-disposition'] == 'attachment; filename="1024241242026.zip"'
+    expected = {f'1024241242026/{folder}/{name}' for folder in ('Yeu-mot-lan-dau', 'Yeu-mot-lan-dau-2') for name in ('clip.mp4', 'clip.jpg', 'clip.vi.txt')}
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert set(archive.namelist()) == expected
+    bundles.build_bundle(job['id'])
+    cached = client.get(f'/api/jobs/{job["id"]}/zip')
+    assert cached.headers['content-disposition'] == response.headers['content-disposition']
+    with zipfile.ZipFile(io.BytesIO(cached.content)) as archive:
+        assert set(archive.namelist()) == expected
+
+
 def test_auth_and_csrf(client, monkeypatch):
     from app.config import config
     monkeypatch.setattr(config, 'api_token', 'test-token')
@@ -204,3 +241,35 @@ def test_retryable_worker_failure(client, monkeypatch):
     with pytest.raises(Retry): tasks.download.run(job['tasks'][0]['id'])
     task = client.get('/api/jobs/' + job['id']).json()['tasks'][0]
     assert task['status'] == 'scheduled' and task['attempts'] == 1
+
+
+def test_failed_job_still_zips_completed_videos(client):
+    import io
+    import zipfile
+    from app.config import config
+    from app.services.bundles import build_bundle
+    job = client.post('/api/jobs', json={'urls': ['https://youtu.be/good', 'https://youtu.be/bad'], 'options': {'zip': True}}).json()
+    relative = f'downloads/{job["id"]}/{job["tasks"][0]["id"]}/good.mp4'
+    file = config.data_dir / relative
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b'good-video')
+    with Session() as db:
+        good = db.get(Task, job['tasks'][0]['id'])
+        good.status, good.title, good.files = 'completed', 'Video tốt', [relative]
+        bad = db.get(Task, job['tasks'][1]['id'])
+        bad.status, bad.error = 'failed', 'HTTP 429'
+        good.job.status = 'failed'
+        db.commit()
+    assert build_bundle(job['id']).is_file()
+    response = client.get(f'/api/jobs/{job["id"]}/zip')
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert len(archive.namelist()) == 1
+        assert archive.namelist()[0].endswith('/Video-tot/good.mp4')
+        assert archive.read(archive.namelist()[0]) == b'good-video'
+
+
+def test_settings_support_unlimited_downloads(client):
+    response = client.put('/api/settings', json={'max_file_mb': 0, 'max_duration': 0, 'rate_limit_kbps': 0})
+    assert response.status_code == 200
+    assert all(response.json()[key] == 0 for key in ('max_file_mb', 'max_duration', 'rate_limit_kbps'))

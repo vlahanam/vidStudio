@@ -33,7 +33,8 @@ class Options(BaseModel):
     quality: Literal['best', '2160', '1440', '1080', '720', '480', '360'] = 'best'
     format: Literal['mp4', 'mkv', 'mp3', 'm4a'] = 'mp4'
     subtitles: bool = False
-    thumbnail: bool = False
+    transcript: bool = True
+    thumbnail: bool = True
     skip_downloaded: bool = True
     zip: bool = False
     part: Literal['all'] | int = 1

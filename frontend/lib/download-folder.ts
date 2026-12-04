@@ -54,7 +54,9 @@ export async function saveInDownloadFolder(directory: DownloadDirectory, url: st
   }
   const response = await fetch(url);
   if (!response.ok || !response.body) throw new Error(`Download failed (${response.status})`);
-  const name = downloadName(filename);
+  // The server names ZIPs after their compression time in Vietnam.
+  const serverZip = response.headers.get('content-disposition')?.match(/filename="?(\d{12,14}\.zip)"?(?:;|$)/i)?.[1];
+  const name = downloadName(serverZip || filename);
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const extension = dot > 0 ? name.slice(dot) : '';

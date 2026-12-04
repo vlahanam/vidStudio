@@ -1,5 +1,6 @@
 """Fresh process per operation so a shared yt-dlp update takes effect immediately."""
 import json
+import re
 import sys
 from pathlib import Path
 from app.config import config
@@ -21,6 +22,8 @@ def public_connect(sock, address):
 
 socket.socket.connect = public_connect
 import yt_dlp
+from yt_dlp.postprocessor import PostProcessor
+from app.services.transcripts import transcript_language, transcript_text
 from app.services.security import classify_url, expand_url, output_template, contained
 from app.services.settings import get_settings
 from app.extractors.douyin_fallback import extract_douyin
@@ -36,6 +39,21 @@ class SessionYoutubeDL(yt_dlp.YoutubeDL):
     def save_cookies(self):
         # Use the uploaded jar for this process; never overwrite a newer upload.
         pass
+
+
+class TranscriptPP(PostProcessor):
+    def run(self, info):
+        for sub in (info.get('requested_subtitles') or {}).values():
+            path = Path(sub.get('filepath', ''))
+            if path.suffix != '.srt' or not path.is_file():
+                continue
+            text = transcript_text(path.read_text(encoding='utf-8-sig'))
+            if text:
+                target = path.with_suffix('.txt')
+                target.write_text(text, encoding='utf-8')
+                destination = info['__files_to_move'].get(str(path), str(path))
+                info['__files_to_move'][str(target)] = str(Path(destination).with_suffix('.txt'))
+        return [], info
 
 
 def emit(value):
@@ -79,7 +97,9 @@ def main(payload: dict):
     options = payload['options']
     root = contained(config.data_dir, options.get('_download_dir', settings.download_dir)) / payload['job_id'] / task_id
     root.mkdir(parents=True, exist_ok=True)
-    opts.update({'max_filesize': settings.max_file_mb * 1024 * 1024, 'ratelimit': settings.rate_limit_kbps * 1024 or None})
+    opts.update({'max_filesize': settings.max_file_mb * 1024 * 1024 or None, 'ratelimit': settings.rate_limit_kbps * 1024 or None})
+    if platform == 'youtube':
+        opts.update(sleep_interval_requests=0.75, sleep_interval_subtitles=5)
     quality, fmt = options.get('quality', 'best'), options.get('format', 'mp4')
     if fmt in {'mp3', 'm4a'}:
         opts.update(format='bestaudio/best', postprocessors=[{'key': 'FFmpegExtractAudio', 'preferredcodec': fmt}])
@@ -87,14 +107,19 @@ def main(payload: dict):
         cap = '' if quality == 'best' else f'[height<={int(quality)}]'
         opts.update(format=f'bv*{cap}+ba/b{cap}', merge_output_format=fmt,
                     postprocessors=[{'key': 'FFmpegVideoRemuxer', 'preferedformat': fmt}])
-    opts.update(writesubtitles=options.get('subtitles', False), writeautomaticsub=options.get('subtitles', False), subtitleslangs=['vi', 'en', 'zh.*'], writethumbnail=options.get('thumbnail', False), continuedl=True)
+    transcript = options.get('transcript', True)
+    captions = options.get('subtitles', False) or transcript
+    opts.update(writesubtitles=captions, writeautomaticsub=captions, subtitleslangs=['vi', 'en', 'zh.*'], writethumbnail=options.get('thumbnail', True), continuedl=True)
+    if transcript:
+        opts['subtitlesformat'] = 'srt/vtt/best'
+        opts['postprocessors'].append({'key': 'FFmpegSubtitlesConvertor', 'format': 'srt'})
     progress_counter = [0]
 
     def hook(data):
         if data.get('status') in {'downloading', 'finished'}:
             total = data.get('total_bytes') or data.get('total_bytes_estimate') or 0
             downloaded = data.get('downloaded_bytes') or 0
-            if downloaded > settings.max_file_mb * 1024 * 1024:
+            if settings.max_file_mb and downloaded > settings.max_file_mb * 1024 * 1024:
                 raise ValueError('SIZE_LIMIT')
             import time
             if time.monotonic() - progress_counter[0] >= 0.5 or data.get('status') == 'finished':
@@ -104,6 +129,8 @@ def main(payload: dict):
     pending_markers = []
     skip_count = 0
     with SessionYoutubeDL(opts) as ydl:
+        if transcript:
+            ydl.add_post_processor(TranscriptPP(ydl))
         try:
             info = ydl.extract_info(url, download=False)
         except Exception:
@@ -123,7 +150,13 @@ def main(payload: dict):
             if item.get('_type') in {'url', 'url_transparent'}:
                 _, _, child_url = expand_url(item['url'])
                 item = ydl.extract_info(child_url, download=False)
-            if item.get('is_live') or (item.get('duration') or 0) > settings.max_duration:
+            if transcript:
+                language = transcript_language(item)
+                if language is None:
+                    skip_count += 1
+                    continue
+                ydl.params['subtitleslangs'] = [re.escape(language)]
+            if item.get('is_live') or (settings.max_duration and (item.get('duration') or 0) > settings.max_duration):
                 raise ValueError('DURATION_LIMIT')
             archive_key = f'{platform} {item["id"]}'
             archive = config.data_dir / 'archive'
@@ -137,7 +170,7 @@ def main(payload: dict):
                 skip_count += 1
                 continue
             ydl.params['outtmpl'] = {'default': str(root / output_template(settings.filename_template, item, platform))}
-            if (item.get('filesize') or item.get('filesize_approx') or 0) > settings.max_file_mb * 1024 * 1024:
+            if settings.max_file_mb and (item.get('filesize') or item.get('filesize_approx') or 0) > settings.max_file_mb * 1024 * 1024:
                 raise ValueError('SIZE_LIMIT')
             emit({'event': 'metadata', 'title': item.get('title', ''), 'thumbnail': item.get('thumbnail')})
             ydl.process_ie_result(item, download=True)
@@ -149,13 +182,13 @@ def main(payload: dict):
         return
     if not any(Path(f).suffix.lower() in {'.mp4', '.mkv', '.mp3', '.m4a', '.webm', '.opus', '.ogg', '.flv', '.mov', '.avi'} for f in files):
         raise ValueError('SIZE_LIMIT or no downloadable media')
-    if sum((config.data_dir / f).stat().st_size for f in files) > settings.max_file_mb * 1024 * 1024:
+    if settings.max_file_mb and sum((config.data_dir / f).stat().st_size for f in files) > settings.max_file_mb * 1024 * 1024:
         for file in files: (config.data_dir / file).unlink(missing_ok=True)
         raise ValueError('SIZE_LIMIT')
     import subprocess
     for relative in files:
         path = config.data_dir / relative
-        if path.suffix.lower() in {'.mp4', '.mkv', '.mp3', '.m4a', '.webm', '.opus', '.ogg', '.flv', '.mov', '.avi'}:
+        if settings.max_duration and path.suffix.lower() in {'.mp4', '.mkv', '.mp3', '.m4a', '.webm', '.opus', '.ogg', '.flv', '.mov', '.avi'}:
             probe = subprocess.run(['ffprobe', '-v', 'quiet', '-show_entries', 'format=duration', '-of', 'json', str(path)], capture_output=True, text=True, timeout=30)
             duration = float(json.loads(probe.stdout or '{}').get('format', {}).get('duration', 0))
             if duration > settings.max_duration:

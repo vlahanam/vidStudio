@@ -25,12 +25,13 @@ Các cổng mặc định chỉ bind `127.0.0.1`. Đây là ứng dụng một n
 
 ## Cách dùng
 
-- **Một video:** dán URL HTTPS → Xem trước → chọn chất lượng, MP4/MKV hoặc MP3/M4A, phụ đề/thumbnail → Bắt đầu tải. Chất lượng là mức trần; `best` lấy bản tốt nhất có thể truy cập. MP4 được remux, khả năng phát phụ thuộc codec nguồn.
+- **Một video:** dán URL HTTPS → Xem trước → chọn chất lượng, MP4/MKV hoặc MP3/M4A, phụ đề/thumbnail/transcript → Bắt đầu tải. Ảnh bìa và transcript `.txt` được bật mặc định. Khi bật transcript, video không có phụ đề thủ công hoặc tự động sẽ được bỏ qua; ưu tiên tiếng Việt, tiếng Anh, tiếng Trung, rồi ngôn ngữ khả dụng khác. Transcript bỏ mốc thời gian và dòng lặp giữa các đoạn phụ đề, được tải riêng hoặc kèm trong ZIP. Tắt transcript để vẫn tải video không có phụ đề. Chất lượng là mức trần; `best` lấy bản tốt nhất có thể truy cập. MP4 được remux, khả năng phát phụ thuộc codec nguồn.
 - **Nhiều video:** mỗi dòng một URL, hoặc nhập `.txt`/`.csv` (tối đa 1 MB). Với CSV, giao diện lấy các URL HTTPS trong nội dung và bỏ dòng tiêu đề; không hỗ trợ URL có khoảng trắng hoặc dấu phẩy chưa mã hóa. Một job tối đa 500 URL duy nhất; URL lỗi khiến cả yêu cầu bị từ chối.
 - **Kênh/playlist/profile:** dán URL, chọn tab YouTube Videos/Shorts/Live, quét từng trang. Chọn video theo checkbox; lựa chọn được giữ khi đổi trang. `Số lượng tối đa` giới hạn số mục đầu tiên được khảo sát, không phải số video khớp bộ lọc. Tiếp tục sang trang sau khi còn dữ liệu.
 - **Bilibili nhiều phần:** chọn một phần theo số hoặc tất cả các phần. Một URL nhiều phần là một task; task có thể chứa nhiều file.
 - **Hàng đợi:** xem tiến độ/tốc độ/ETA qua SSE trong chi tiết job; danh sách cập nhật mỗi 5 giây. Tạm dừng, tiếp tục, hủy hoặc thử lại task/job lỗi. Hủy không xóa file đã hoàn tất.
 - **Lịch sử:** tìm theo tên job/video/URL và lọc nền tảng. Tải từng file hoặc ZIP sau khi job kết thúc. Bật “Gộp thành ZIP” để worker tạo sẵn ZIP khi job kết thúc; nếu không bật, ZIP được tạo tạm khi bấm tải. Bản tạo sẵn được dọn cùng thời hạn lưu trữ.
+- **Cấu trúc ZIP:** tên ZIP và thư mục gốc dùng giờ Việt Nam tại lúc nén, theo giờ–phút–giây–ngày–tháng–năm (ngày/tháng không thêm số 0). Ví dụ `1024241242026.zip` chứa `1024241242026/Yeu-mot-lan-dau/` với video, thumbnail và transcript. Tên thư mục video bỏ dấu, thay khoảng trắng/ký tự đặc biệt bằng dấu gạch nối; tiêu đề trùng thêm `-2`, `-3`. Áp dụng cho tải ZIP thủ công và tự động, kể cả lịch sử tải cũ.
 - **Cài đặt:** thư mục lưu, số lượt tải đồng thời, tốc độ, proxy, giới hạn kích thước/thời lượng, tự dọn file, mẫu tên và cookies.
 
 Chỉ tải nội dung bạn sở hữu hoặc được phép tải.
@@ -62,7 +63,7 @@ Cài đặt lưu trong SQLite. Thư mục dữ liệu Docker volume `vidstudio_s
   celerybeat-schedule*        # lịch điều phối và dọn file
 ```
 
-**Cài đặt → Tải xuống & lưu trữ → Thư mục lưu trên máy tính → Chọn thư mục** mở hộp thoại chọn thư mục Windows trong Chrome/Edge tại `localhost` hoặc HTTPS. Tùy chọn **Tự tạo ZIP và tải về khi hoàn tất** được bật mặc định: khi toàn bộ lượt tải hoàn tất, ứng dụng tự tạo ZIP và lưu vào thư mục đã chọn. Nếu chưa chọn thư mục, ZIP được tải qua trình duyệt. **Giữ trang mở** và cho phép tải xuống tự động nếu Chrome/Edge hỏi. Nếu quyền ghi thư mục hết hiệu lực, bấm **Tải ZIP** trong Hàng đợi để cấp lại quyền và tải thủ công. File trùng tên được thêm hậu tố số. Có thể tắt tùy chọn tự tải ZIP trước khi tạo lượt tải mới. Các lượt tải cũ đã hoàn tất không tự tải lại khi mở Lịch sử. Trình duyệt ghi nhớ lựa chọn và có thể hỏi lại quyền ghi. Bấm nút xóa cạnh thư mục để quay về cách tải mặc định. Video vẫn được xử lý trên máy chủ trước khi bạn tải về máy.
+**Cài đặt → Tải xuống & lưu trữ → Thư mục lưu trên máy tính → Chọn thư mục** mở hộp thoại chọn thư mục Windows trong Chrome/Edge tại `localhost` hoặc HTTPS. Tùy chọn **Tự tạo ZIP và tải về khi hoàn tất** được bật mặc định: khi toàn bộ lượt tải hoàn tất, ứng dụng tự tạo ZIP và lưu vào thư mục đã chọn. Nếu chưa chọn thư mục, ZIP được tải qua trình duyệt. Khi một số video bị lỗi, ZIP vẫn chứa và tự tải các video đã hoàn thành sau khi toàn bộ task kết thúc. **Giữ trang mở** và cho phép tải xuống tự động nếu Chrome/Edge hỏi. Nếu quyền ghi thư mục hết hiệu lực, bấm **Tải ZIP** trong Hàng đợi để cấp lại quyền và tải thủ công. File trùng tên được thêm hậu tố số. Có thể tắt tùy chọn tự tải ZIP trước khi tạo lượt tải mới. Các lượt tải cũ đã hoàn tất không tự tải lại khi mở Lịch sử. Trình duyệt ghi nhớ lựa chọn và có thể hỏi lại quyền ghi. Bấm nút xóa cạnh thư mục để quay về cách tải mặc định. Video vẫn được xử lý trên máy chủ trước khi bạn tải về máy.
 
 Thư mục trên máy chủ là đường dẫn tương đối bên trong `/data`, ví dụ `downloads` hoặc `media`. Mẫu tên mặc định:
 
@@ -85,7 +86,7 @@ Không dán cookies vào chat, URL, README hay log. Server không trả nội du
 
 Proxy hỗ trợ HTTP/HTTPS/SOCKS5 (`http://user:password@host:port`). Để trống trường proxy khi lưu sẽ giữ giá trị cũ; nhập `clear` để xóa. Kết nối tới IP private/localhost bị chặn trong process extractor, kể cả proxy nội bộ. IP private, loopback, link-local, metadata services và DNS rebinding cũng bị chặn ở kết nối socket thực tế. Do đó proxy phải trỏ tới địa chỉ public.
 
-- **YouTube:** có thể yêu cầu cookies, PO token hoặc proxy khi bị chặn. Đã có Node.js runtime và `yt-dlp[default]` để hỗ trợ EJS; không tự tạo PO token hay vượt quyền truy cập. Nếu nguồn bắt buộc PO token, hiện cần bổ sung provider plugin vào image. Phụ đề tự động/thủ công ưu tiên vi/en/zh khi có.
+- **YouTube:** có thể yêu cầu cookies, PO token hoặc proxy khi bị chặn. Đã có Node.js runtime và `yt-dlp[default]` để hỗ trợ EJS; không tự tạo PO token hay vượt quyền truy cập. Nếu nguồn bắt buộc PO token, hiện cần bổ sung provider plugin vào image. Transcript ưu tiên phụ đề thủ công, sau đó phụ đề tự động ở ngôn ngữ gốc; ưu tiên vi/en/zh trong mỗi nhóm. Chỉ dùng bản dịch tự động khi không có bản gốc để giảm lỗi HTTP 429. Yêu cầu tải phụ đề có khoảng chờ; khi gặp HTTP 429, worker chờ 60 giây trước mỗi lần thử lại (tối đa 3 lần). Giới hạn từ YouTube không thể tắt trong ứng dụng.
 - **TikTok:** hỗ trợ URL video và link rút gọn; ưu tiên bản tốt nhất mà yt-dlp trả về, không đảm bảo bỏ watermark. Bài ảnh/slideshow được báo là chưa hỗ trợ.
 - **Douyin:** thử yt-dlp trước, sau đó endpoint web công khai `aweme/detail` với cookies cho URL video. API này thay đổi thường xuyên và có thể yêu cầu chữ ký; fallback không đảm bảo hoạt động. Không có cơ chế vượt CAPTCHA/chữ ký/đăng nhập. Fallback quét profile chưa được triển khai; profile dựa vào yt-dlp.
 - **Bilibili:** ffmpeg ghép audio/video; chất lượng cao/VIP phụ thuộc quyền tài khoản. Video nhiều phần lấy qua playlist entries của extractor.
@@ -186,7 +187,7 @@ Thêm extractor: triển khai `Extractor`, đăng ký trong `EXTRACTORS`, khai b
 - **Job đứng chờ:** kiểm tra Redis/worker, `docker compose logs worker`. Beat điều phối mỗi 5 giây, stale reservation chờ khoảng 90 giây.
 - **Không có video sau bộ lọc:** `extract_flat` có thể thiếu metadata; bỏ bộ lọc ngày/lượt xem/thời lượng và thử lại.
 - **Skip nhưng không thấy file:** archive ghi nhận đã tải trước đó; tắt “Bỏ qua video đã tải” để tải lại.
-- **Hết dung lượng:** thay retention/giới hạn MB; dọn file mỗi giờ. Dung lượng tối đa áp dụng theo task sau ghép, kiểm tra thêm trong hook tải; đây không phải quota filesystem cứng. File `.part` của job đang dừng được giữ để resume. File dở dang của task đã hủy/lỗi được dọn theo retention.
+- **Hết dung lượng:** thay retention/giới hạn MB; dọn file mỗi giờ. Đặt tốc độ, dung lượng hoặc thời lượng tối đa thành **0** để không giới hạn tương ứng (mặc định cho cài đặt mới). Dung lượng tối đa khác 0 áp dụng theo task sau ghép, kiểm tra thêm trong hook tải; đây không phải quota filesystem cứng. File `.part` của job đang dừng được giữ để resume. File dở dang của task đã hủy/lỗi được dọn theo retention.
 - ZIP tạo trong `/data` và cần đủ chỗ cho một bản sao file; bộ nhớ không giữ toàn bộ video, file ZIP tạm được xóa sau khi gửi.
 - SQLite/WAL phù hợp triển khai một máy, một worker service; chưa có multi-user, phân quyền, quota theo tài khoản hay backup tự động. Volume cần backup riêng.
 - Một số nền tảng thay đổi API thường xuyên; Douyin đặc biệt không ổn định. Không bảo đảm mọi URL hoặc nội dung được bảo vệ sẽ tải được.

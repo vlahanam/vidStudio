@@ -53,11 +53,12 @@ export class AutomaticZipDownloads {
       catch { continue; } // A transient network failure must not lose the pending download.
       await lock(id, async () => {
         if (this.state(id) !== 'pending') return;
-        if (['failed', 'cancelled', 'expired'].includes(job.status)) {
+        if (['cancelled', 'expired'].includes(job.status)) {
           this.set(id, 'failed');
           return;
         }
-        if (job.status !== 'completed') return;
+        // A finished job can contain both successful and failed videos.
+        if (!['completed', 'failed'].includes(job.status)) return;
         if (!job.tasks.some(task => task.files.length)) {
           this.set(id, 'done'); // All videos were skipped; there is nothing to zip.
           return;
@@ -80,7 +81,6 @@ export class AutomaticZipDownloads {
 export function downloadZipInBrowser(job: ZipJob): void {
   const anchor = document.createElement('a');
   anchor.href = `/api/jobs/${encodeURIComponent(job.id)}/zip`;
-  anchor.download = `vidstudio-${job.id.slice(0, 8)}.zip`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

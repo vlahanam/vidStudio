@@ -8,11 +8,13 @@ UNAVAILABLE = 'Video đã bị xóa, riêng tư hoặc không khả dụng / Vid
 REGION = 'Video giới hạn khu vực. Kiểm tra proxy / Region restricted; check proxy.'
 PHOTO = 'Chưa hỗ trợ bài ảnh/slideshow TikTok / TikTok photo posts are not supported.'
 NETWORK = 'Lỗi mạng hoặc giới hạn truy cập. Thử lại sau / Network error or rate limit; retry later.'
+SUBTITLE_RATE_LIMIT = 'YouTube đang giới hạn tải phụ đề (HTTP 429). Ứng dụng sẽ chờ rồi thử lại; nếu vẫn lỗi, hãy thử lại sau / Subtitle server rate limit (HTTP 429); waiting before retry.'
+RATE_LIMIT = 'Nền tảng đang giới hạn truy cập (HTTP 429). Hãy đợi rồi thử lại / Platform rate limit (HTTP 429); wait before retrying.'
 LIMIT = 'Video vượt giới hạn dung lượng hoặc thời lượng trong Cài đặt / Size or duration limit exceeded.'
 FAILED = 'Không thể xử lý video. Cập nhật yt-dlp, kiểm tra cookies và URL / Extraction failed; update yt-dlp and check cookies and URL.'
 
 SAFE_MESSAGES = frozenset((YOUTUBE_AUTH_MISSING, YOUTUBE_AUTH_REJECTED, AUTH_REQUIRED, ACCESS_DENIED,
-                           PO_TOKEN_REQUIRED, FORBIDDEN, UNAVAILABLE, REGION, PHOTO, NETWORK, LIMIT, FAILED))
+                           PO_TOKEN_REQUIRED, FORBIDDEN, UNAVAILABLE, REGION, PHOTO, NETWORK, SUBTITLE_RATE_LIMIT, RATE_LIMIT, LIMIT, FAILED))
 
 
 def friendly_error(message: str, *, platform: str | None = None, cookies_available: bool | None = None) -> str:
@@ -20,6 +22,8 @@ def friendly_error(message: str, *, platform: str | None = None, cookies_availab
     if message in SAFE_MESSAGES:
         return message
     text = message.lower()
+    if '429' in text or 'too many requests' in text:
+        return SUBTITLE_RATE_LIMIT if 'subtitle' in text else RATE_LIMIT
     if any(x in text for x in ('geo', 'country', 'region')):
         return REGION
     if any(x in text for x in ('private video', 'video is private', 'video has been set to private', 'members-only', 'members only', 'vip')):

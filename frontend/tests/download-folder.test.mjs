@@ -72,6 +72,26 @@ test('failed server responses never create a local file', async () => {
   } finally { globalThis.fetch = previousFetch; }
 });
 
+test('uses the server timestamp name for ZIPs saved to the selected folder', async () => {
+  const previousFetch = globalThis.fetch;
+  let savedName;
+  const directory = {
+    async requestPermission() { return 'granted'; },
+    async getFileHandle(name, options) {
+      if (!options?.create) throw new DOMException('', 'NotFoundError');
+      savedName = name;
+      return { async createWritable() { return new WritableStream(); } };
+    },
+  };
+  globalThis.fetch = async () => new Response(new Uint8Array([80, 75]), {
+    headers: { 'Content-Disposition': 'attachment; filename="1024241242026.zip"' },
+  });
+  try {
+    await saveInDownloadFolder(directory, '/api/jobs/job/zip', 'old-name.zip');
+    assert.equal(savedName, '1024241242026.zip');
+  } finally { globalThis.fetch = previousFetch; }
+});
+
 test('sanitizes names for Windows and confines files to the selected directory', () => {
   assert.equal(downloadName('..\\folder\\clip?.mp4'), 'clip_.mp4');
   assert.equal(downloadName('CON.mp4'), '_CON.mp4');
