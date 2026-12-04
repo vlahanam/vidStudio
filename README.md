@@ -23,6 +23,27 @@ docker compose up -d --build
 
 Các cổng mặc định chỉ bind `127.0.0.1`. Đây là ứng dụng một người dùng trong môi trường tin cậy. Nếu mở ra Internet, cần thêm reverse proxy HTTPS và xác thực người dùng phía trước **web**, đổi `API_TOKEN`, cấu hình rate limit phù hợp. API token nội bộ không phải đăng nhập cho giao diện web.
 
+## Lệnh Makefile
+
+Nếu máy có GNU Make, chạy `make` hoặc `make help` để xem các lệnh:
+
+```sh
+make up                         # Chạy ứng dụng trong nền
+make rebuild                    # Build lại và cập nhật container
+make logs SERVICES="api worker"  # Theo dõi log API và worker
+make ps                         # Xem trạng thái dịch vụ
+make down                       # Dừng container, giữ dữ liệu trong volume
+make clear-volume CONFIRM=1      # Dừng ứng dụng và xóa toàn bộ volume dữ liệu dự án
+make test-backend               # Kiểm thử backend trong Docker
+make install-frontend           # Cài dependencies frontend (Node.js 22+)
+make check                      # Backend Docker tests + frontend tests + TypeScript
+make build-frontend             # Build production frontend trên máy
+```
+
+Để phát triển backend trên máy, `make install-backend` cài dependencies vào venv dùng chung `~/.venv`, sau đó chạy `make test-backend-local`. Có thể đổi đường dẫn bằng `VENV=/duong/dan/venv`; `make install` cài dependencies cả backend và frontend. `make dev-frontend` chạy Next.js ở chế độ phát triển; cần cấu hình `API_INTERNAL_URL` và `API_TOKEN` trong môi trường chạy Next.js để kết nối backend tương ứng. Các lệnh Docker dùng cấu hình cổng/token từ `.env` như khi chạy Compose trực tiếp.
+
+`make clear-volume CONFIRM=1` xóa vĩnh viễn video, ZIP, lịch sử, cài đặt, cookies và dữ liệu Redis trong volume của dự án. Lệnh sẽ bị chặn nếu thiếu `CONFIRM=1`. Sau khi xóa, chạy `make up` để khởi tạo lại ứng dụng với dữ liệu mới.
+
 ## Cách dùng
 
 - **Một video:** dán URL HTTPS → Xem trước → chọn chất lượng, MP4/MKV hoặc MP3/M4A, phụ đề/thumbnail/transcript → Bắt đầu tải. Ảnh bìa và transcript `.txt` được bật mặc định. Khi bật transcript, video không có phụ đề thủ công hoặc tự động sẽ được bỏ qua; ưu tiên tiếng Việt, tiếng Anh, tiếng Trung, rồi ngôn ngữ khả dụng khác. Transcript bỏ mốc thời gian và dòng lặp giữa các đoạn phụ đề, được tải riêng hoặc kèm trong ZIP. Tắt transcript để vẫn tải video không có phụ đề. Chất lượng là mức trần; `best` lấy bản tốt nhất có thể truy cập. MP4 được remux, khả năng phát phụ thuộc codec nguồn.
