@@ -1,6 +1,142 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { downloadName, saveInDownloadFolder } from '../lib/download-folder.ts';
+import { downloadName, saveInDownloadFolder, zipJobId } from '../lib/download-folder.ts';
+import { AutomaticZipDownloads } from '../lib/auto-download.ts';
+
+function zipFixture() {
+  const entries = new Map();
+  const files = new Map();
+  const calls = [];
+  const zipName = '1024241242026.zip';
+  const bytes = new Uint8Array([80, 75, 3, 4, 1, 2, 3, 4]);
+  const headers = { 'content-disposition': `attachment; filename="${zipName}"`, 'content-length': String(bytes.length), etag: 'zip-version-1' };
+  const storage = {
+    get length() { return entries.size; },
+    key(i) { return [...entries.keys()][i] ?? null; },
+    getItem(key) { return entries.get(key) ?? null; },
+    setItem(key, value) { entries.set(key, value); },
+  };
+  const directory = {
+    async queryPermission() { return 'granted'; },
+    async getFileHandle(name, options) {
+      if (!files.has(name) && !options?.create) throw new DOMException('', 'NotFoundError');
+      if (!files.has(name)) files.set(name, new Uint8Array());
+      return {
+        async getFile() { return new Blob([files.get(name)]); },
+        async createWritable() {
+          const chunks = [];
+          return new WritableStream({ write(chunk) { chunks.push(chunk); }, close() { files.set(name, new Uint8Array(chunks.flatMap(chunk => [...chunk]))); } });
+        },
+      };
+    },
+  };
+  const fetch = async (_, init) => {
+    calls.push(init?.method || 'GET');
+    return new Response(init?.method === 'HEAD' ? null : bytes, { headers });
+  };
+  return { files, storage, directory, fetch, calls, headers, bytes, zipName };
+}
+
+test('hard reload after a ZIP commits does not transfer or announce it again', async () => {
+  const previousFetch = globalThis.fetch;
+  const fixture = zipFixture();
+  globalThis.fetch = fixture.fetch;
+  let starts = 0;
+  const save = () => saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, {
+    jobId: 'job', storage: fixture.storage, skipExisting: true, onStart: () => starts++,
+  });
+  try {
+    assert.equal(await save(), 'saved');
+    // Simulate closing the tab after disk commit but before the queue wrote done.
+    fixture.storage.setItem('vidstudio-auto-zip:job', 'claimed');
+    const reloaded = new AutomaticZipDownloads(fixture.storage);
+    await reloaded.check(async () => ({ id: 'job', name: 'Video', status: 'completed', tasks: [{ files: ['video.mp4'] }] }), save,
+      (_, error) => { throw error; }, async (_, action) => action(), true);
+    assert.deepEqual(fixture.calls, ['HEAD', 'GET', 'HEAD']);
+    assert.equal(starts, 1);
+    assert.deepEqual([...fixture.files.keys()], [fixture.zipName]);
+    assert.equal(fixture.storage.getItem('vidstudio-auto-zip:job'), 'done');
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('a ZIP already saved before receipts existed is recognized without a transfer', async () => {
+  const previousFetch = globalThis.fetch;
+  const fixture = zipFixture();
+  fixture.files.set(fixture.zipName, fixture.bytes);
+  globalThis.fetch = fixture.fetch;
+  try {
+    const result = await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, {
+      jobId: 'job', storage: fixture.storage, skipExisting: true, onStart: () => assert.fail('Must not show saving notice'),
+    });
+    assert.equal(result, 'existing');
+    assert.deepEqual(fixture.calls, ['HEAD']);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('HEAD verification works when Next.js strips Content-Length', async () => {
+  const previousFetch = globalThis.fetch;
+  const fixture = zipFixture();
+  fixture.files.set(fixture.zipName, fixture.bytes);
+  globalThis.fetch = async (_, init) => {
+    assert.equal(init.method, 'HEAD');
+    const headers = { ...fixture.headers, 'x-download-size': String(fixture.bytes.length) };
+    delete headers['content-length'];
+    return new Response(null, { headers });
+  };
+  try {
+    assert.equal(await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, {
+      jobId: 'job', storage: fixture.storage, skipExisting: true, onStart: () => assert.fail('Already saved'),
+    }), 'existing');
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('a numbered ZIP from a manual save is recognized on reload', async () => {
+  const previousFetch = globalThis.fetch;
+  const fixture = zipFixture();
+  fixture.files.set(fixture.zipName, new Uint8Array([1]));
+  globalThis.fetch = fixture.fetch;
+  try {
+    await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, { jobId: 'job', storage: fixture.storage });
+    assert.equal(await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, {
+      jobId: 'job', storage: fixture.storage, skipExisting: true, onStart: () => assert.fail('Already saved'),
+    }), 'existing');
+    assert.deepEqual(fixture.calls, ['GET', 'HEAD']);
+    assert.deepEqual([...fixture.files.keys()], [fixture.zipName, '1024241242026 (1).zip']);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('a partial ZIP is not mistaken for a completed download', async () => {
+  const previousFetch = globalThis.fetch;
+  const fixture = zipFixture();
+  fixture.files.set(fixture.zipName, new Uint8Array([80, 75]));
+  globalThis.fetch = fixture.fetch;
+  let starts = 0;
+  try {
+    assert.equal(await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, {
+      jobId: 'job', storage: fixture.storage, skipExisting: true, onStart: () => starts++,
+    }), 'saved');
+    assert.deepEqual(fixture.calls, ['HEAD', 'GET']);
+    assert.equal(starts, 1);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('a rebuilt ZIP with a different ETag is downloaded even when its size is unchanged', async () => {
+  const previousFetch = globalThis.fetch;
+  const fixture = zipFixture();
+  globalThis.fetch = fixture.fetch;
+  try {
+    const options = { jobId: 'job', storage: fixture.storage, skipExisting: true };
+    await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, options);
+    fixture.headers.etag = 'zip-version-2';
+    assert.equal(await saveInDownloadFolder(fixture.directory, '/api/jobs/job/zip', 'fallback.zip', false, options), 'saved');
+    assert.deepEqual(fixture.calls, ['HEAD', 'GET', 'HEAD', 'GET']);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('manual ZIP links identify their job for automatic completion tracking', () => {
+  assert.equal(zipJobId('http://localhost:3000/api/jobs/job-123/zip'), 'job-123');
+  assert.equal(zipJobId('/api/files/task-123?index=0'), undefined);
+});
 
 test('streams the download and preserves existing files with a numbered name', async () => {
   const previousFetch = globalThis.fetch;
@@ -69,6 +205,24 @@ test('failed server responses never create a local file', async () => {
   globalThis.fetch = async () => new Response('missing', { status: 404 });
   try {
     await assert.rejects(saveInDownloadFolder({ async requestPermission() { return 'granted'; } }, '/missing', 'video.mp4'), /404/);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('a broken transfer removes its newly created file before automatic retry', async () => {
+  const previousFetch = globalThis.fetch;
+  const removed = [];
+  const directory = {
+    async queryPermission() { return 'granted'; },
+    async getFileHandle(_, options) {
+      if (!options?.create) throw new DOMException('', 'NotFoundError');
+      return { async createWritable() { return new WritableStream({ write() { throw new Error('disk full'); } }); } };
+    },
+    async removeEntry(name) { removed.push(name); },
+  };
+  globalThis.fetch = async () => new Response(new Uint8Array([80, 75]));
+  try {
+    await assert.rejects(saveInDownloadFolder(directory, '/api/jobs/job/zip', 'video.zip', false), /disk full/);
+    assert.deepEqual(removed, ['video.zip']);
   } finally { globalThis.fetch = previousFetch; }
 });
 

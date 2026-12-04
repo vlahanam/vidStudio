@@ -54,6 +54,24 @@ def test_invalid_batch_is_atomic(client):
     assert client.post('/api/jobs', json={'urls': ['https://youtube.com/@abc']}).status_code == 422
 
 
+def test_request_automatic_save_for_completed_job(client):
+    data = client.post('/api/jobs', json={'urls': ['https://www.bilibili.com/video/BV17gyWzfEoD/']}).json()
+    path = f'/api/jobs/{data["id"]}/auto-save'
+    assert client.post(path).status_code == 409
+    with Session() as db:
+        task = db.get(Task, data['tasks'][0]['id'])
+        task.status, task.files = 'completed', ['downloads/test.mp4']
+        task.job.status = 'completed'
+        db.commit()
+    first = client.post(path).json()
+    assert first['status'] == 'completed'
+    assert first['options']['zip'] is True
+    assert first['options']['_auto_zip_request']
+    assert client.get('/api/auto-downloads').json()['items'][0]['id'] == data['id']
+    second = client.post(path).json()
+    assert second['options']['_auto_zip_request'] != first['options']['_auto_zip_request']
+
+
 def test_retry_failed_task(client):
     data = client.post('/api/jobs', json={'urls': ['https://youtu.be/a']}).json()
     with Session() as db:
@@ -150,6 +168,8 @@ def test_zip_timestamp_slug_layout_and_legacy_cache(client, monkeypatch):
     with zipfile.ZipFile(old, 'w') as archive:
         archive.comment = b'vidstudio-slug-v1:1024241242026'
         archive.writestr('old-layout.mp4', b'old')
+    uncached = client.head(f'/api/jobs/{job["id"]}/zip')
+    assert uncached.status_code == 204 and uncached.content == b''
     response = client.get(f'/api/jobs/{job["id"]}/zip')
     assert response.headers['content-disposition'] == 'attachment; filename="1024241242026.zip"'
     expected = {f'1024241242026/{folder}/{name}' for folder in ('Yeu-mot-lan-dau', 'Yeu-mot-lan-dau-2') for name in ('clip.mp4', 'clip.jpg', 'clip.vi.txt')}
@@ -157,6 +177,10 @@ def test_zip_timestamp_slug_layout_and_legacy_cache(client, monkeypatch):
         assert set(archive.namelist()) == expected
     bundles.build_bundle(job['id'])
     cached = client.get(f'/api/jobs/{job["id"]}/zip')
+    metadata = client.head(f'/api/jobs/{job["id"]}/zip')
+    assert metadata.status_code == 200 and metadata.content == b''
+    for header in ('content-length', 'etag', 'content-disposition'):
+        assert metadata.headers[header] == cached.headers[header]
     assert cached.headers['content-disposition'] == response.headers['content-disposition']
     with zipfile.ZipFile(io.BytesIO(cached.content)) as archive:
         assert set(archive.namelist()) == expected

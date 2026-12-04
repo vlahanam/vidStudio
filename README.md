@@ -46,7 +46,7 @@ make build-frontend             # Build production frontend trên máy
 
 ## Cách dùng
 
-- **Một video:** dán URL HTTPS → Xem trước → chọn chất lượng, MP4/MKV hoặc MP3/M4A, phụ đề/thumbnail/transcript → Bắt đầu tải. Ảnh bìa và transcript `.txt` được bật mặc định. Khi bật transcript, video không có phụ đề thủ công hoặc tự động sẽ được bỏ qua; ưu tiên tiếng Việt, tiếng Anh, tiếng Trung, rồi ngôn ngữ khả dụng khác. Transcript bỏ mốc thời gian và dòng lặp giữa các đoạn phụ đề, được tải riêng hoặc kèm trong ZIP. Tắt transcript để vẫn tải video không có phụ đề. Chất lượng là mức trần; `best` lấy bản tốt nhất có thể truy cập. MP4 được remux, khả năng phát phụ thuộc codec nguồn.
+- **Một video:** dán URL HTTPS → Xem trước → chọn chất lượng, MP4/MKV hoặc MP3/M4A, phụ đề/thumbnail/transcript → Bắt đầu tải. Ảnh bìa và transcript `.txt` được bật mặc định. Khi bật transcript, video không có phụ đề thủ công hoặc tự động sẽ được bỏ qua, riêng Bilibili vẫn tải video và chỉ tạo transcript khi có phụ đề; ưu tiên tiếng Việt, tiếng Anh, tiếng Trung, rồi ngôn ngữ khả dụng khác. Transcript bỏ mốc thời gian và dòng lặp giữa các đoạn phụ đề, được tải riêng hoặc kèm trong ZIP. Tắt transcript để vẫn tải video không có phụ đề. Chất lượng là mức trần; `best` lấy bản tốt nhất có thể truy cập. MP4 được remux, khả năng phát phụ thuộc codec nguồn.
 - **Nhiều video:** mỗi dòng một URL, hoặc nhập `.txt`/`.csv` (tối đa 1 MB). Với CSV, giao diện lấy các URL HTTPS trong nội dung và bỏ dòng tiêu đề; không hỗ trợ URL có khoảng trắng hoặc dấu phẩy chưa mã hóa. Một job tối đa 500 URL duy nhất; URL lỗi khiến cả yêu cầu bị từ chối.
 - **Kênh/playlist/profile:** dán URL, chọn tab YouTube Videos/Shorts/Live, quét từng trang. Chọn video theo checkbox; lựa chọn được giữ khi đổi trang. `Số lượng tối đa` giới hạn số mục đầu tiên được khảo sát, không phải số video khớp bộ lọc. Tiếp tục sang trang sau khi còn dữ liệu.
 - **Bilibili nhiều phần:** chọn một phần theo số hoặc tất cả các phần. Một URL nhiều phần là một task; task có thể chứa nhiều file.
@@ -84,7 +84,7 @@ Cài đặt lưu trong SQLite. Thư mục dữ liệu Docker volume `vidstudio_s
   celerybeat-schedule*        # lịch điều phối và dọn file
 ```
 
-**Cài đặt → Tải xuống & lưu trữ → Thư mục lưu trên máy tính → Chọn thư mục** mở hộp thoại chọn thư mục Windows trong Chrome/Edge tại `localhost` hoặc HTTPS. Tùy chọn **Tự tạo ZIP và tải về khi hoàn tất** được bật mặc định: khi toàn bộ lượt tải hoàn tất, ứng dụng tự tạo ZIP và lưu vào thư mục đã chọn. Nếu chưa chọn thư mục, ZIP được tải qua trình duyệt. Khi một số video bị lỗi, ZIP vẫn chứa và tự tải các video đã hoàn thành sau khi toàn bộ task kết thúc. **Giữ trang mở** và cho phép tải xuống tự động nếu Chrome/Edge hỏi. Nếu quyền ghi thư mục hết hiệu lực, bấm **Tải ZIP** trong Hàng đợi để cấp lại quyền và tải thủ công. File trùng tên được thêm hậu tố số. Có thể tắt tùy chọn tự tải ZIP trước khi tạo lượt tải mới. Các lượt tải cũ đã hoàn tất không tự tải lại khi mở Lịch sử. Trình duyệt ghi nhớ lựa chọn và có thể hỏi lại quyền ghi. Bấm nút xóa cạnh thư mục để quay về cách tải mặc định. Video vẫn được xử lý trên máy chủ trước khi bạn tải về máy.
+**Cài đặt → Tải xuống & lưu trữ → Thư mục lưu trên máy tính → Chọn thư mục** mở hộp thoại chọn thư mục Windows trong Chrome/Edge tại `localhost` hoặc HTTPS. Tùy chọn **Tự tạo ZIP và tải về khi hoàn tất** được bật mặc định: khi toàn bộ lượt tải hoàn tất, ứng dụng tự tạo ZIP và lưu vào thư mục đã chọn. Nếu chưa chọn thư mục, ZIP được tải qua trình duyệt. Khi một số video bị lỗi, ZIP vẫn chứa và tự tải các video đã hoàn thành sau khi toàn bộ task kết thúc. **Giữ trang mở** và cho phép tải xuống tự động nếu Chrome/Edge hỏi. Nếu quyền ghi thư mục hết hiệu lực, chọn/cấp lại quyền cho thư mục trong **Cài đặt**; ứng dụng tự lưu tiếp mà không cần bấm tải. Lỗi lưu tạm thời được tự thử lại với khoảng chờ tăng dần, tối đa 60 giây giữa các lần thử. Tải lại trang trong lúc lưu sẽ tự khôi phục lượt lưu khi trình duyệt hỗ trợ Web Locks. Trước khi lưu lại, ứng dụng đối chiếu tên/dung lượng ZIP và biên nhận trong thư mục đã chọn; file đã lưu đủ sẽ không tải hoặc hiện thông báo đang lưu lần nữa. Lưu ZIP bằng nút bấm cũng đánh dấu lượt tự lưu đã hoàn tất. File trùng tên được thêm hậu tố số. Có thể tắt tùy chọn tự tải ZIP trước khi tạo lượt tải mới. Các lượt tải cũ đã hoàn tất không tự tải lại khi mở Lịch sử, trừ lượt có yêu cầu tự lưu riêng qua `POST /api/jobs/{id}/auto-save`. Yêu cầu này chờ thư mục đã chọn có quyền ghi và được lưu một lần trên mỗi trình duyệt. Trình duyệt ghi nhớ lựa chọn và có thể hỏi lại quyền ghi. Bấm nút xóa cạnh thư mục để quay về cách tải mặc định. Video vẫn được xử lý trên máy chủ trước khi bạn tải về máy.
 
 Thư mục trên máy chủ là đường dẫn tương đối bên trong `/data`, ví dụ `downloads` hoặc `media`. Mẫu tên mặc định:
 
@@ -110,7 +110,7 @@ Proxy hỗ trợ HTTP/HTTPS/SOCKS5 (`http://user:password@host:port`). Để tr�
 - **YouTube:** có thể yêu cầu cookies, PO token hoặc proxy khi bị chặn. Đã có Node.js runtime và `yt-dlp[default]` để hỗ trợ EJS; không tự tạo PO token hay vượt quyền truy cập. Nếu nguồn bắt buộc PO token, hiện cần bổ sung provider plugin vào image. Transcript ưu tiên phụ đề thủ công, sau đó phụ đề tự động ở ngôn ngữ gốc; ưu tiên vi/en/zh trong mỗi nhóm. Chỉ dùng bản dịch tự động khi không có bản gốc để giảm lỗi HTTP 429. Yêu cầu tải phụ đề có khoảng chờ; khi gặp HTTP 429, worker chờ 60 giây trước mỗi lần thử lại (tối đa 3 lần). Giới hạn từ YouTube không thể tắt trong ứng dụng.
 - **TikTok:** hỗ trợ URL video và link rút gọn; ưu tiên bản tốt nhất mà yt-dlp trả về, không đảm bảo bỏ watermark. Bài ảnh/slideshow được báo là chưa hỗ trợ.
 - **Douyin:** thử yt-dlp trước, sau đó endpoint web công khai `aweme/detail` với cookies cho URL video. API này thay đổi thường xuyên và có thể yêu cầu chữ ký; fallback không đảm bảo hoạt động. Không có cơ chế vượt CAPTCHA/chữ ký/đăng nhập. Fallback quét profile chưa được triển khai; profile dựa vào yt-dlp.
-- **Bilibili:** ffmpeg ghép audio/video; chất lượng cao/VIP phụ thuộc quyền tài khoản. Video nhiều phần lấy qua playlist entries của extractor.
+- **Bilibili:** ffmpeg ghép audio/video; chất lượng cao/VIP phụ thuộc quyền tài khoản. Video nhiều phần lấy qua playlist entries của extractor. Link có tiền tố ngôn ngữ như `/zh-Hans/video/…` được chuẩn hóa trước khi tải. Media tải theo từng đoạn để tránh lỗi CDN 403; bình luận danmaku XML không được dùng làm transcript.
 - Chế độ live đang phát không được tải; tab Live chỉ phù hợp bản phát lại đã kết thúc.
 - Quét dùng `extract_flat`; nền tảng có thể không trả ngày đăng/lượt xem/thời lượng. Nếu bật bộ lọc cần trường thiếu, mục đó bị loại và UI thông báo. Không tải metadata đầy đủ cho từng video để tránh quét rất chậm và quá giới hạn truy cập.
 
@@ -146,6 +146,9 @@ curl http://localhost:8000/api/resolve \
 | `GET /api/jobs/{id}/events` | SSE: `event: progress`, snapshot JSON và heartbeat |
 | `GET /api/files/{task_id}?index=0` | File được ghi nhận thuộc task, chặn traversal |
 | `GET /api/jobs/{id}/zip` | ZIP toàn bộ file hoàn tất của job |
+| `HEAD /api/jobs/{id}/zip` | Tên, dung lượng, ETag của ZIP có sẵn; 204 nếu chưa có bản tạo sẵn |
+| `POST /api/jobs/{id}/auto-save` | Yêu cầu trình duyệt tự lưu ZIP của lượt tải đã hoàn tất vào thư mục đã chọn |
+| `GET /api/auto-downloads` | Các yêu cầu tự lưu, độc lập với trang/lịch sử đang xem |
 | `GET,PUT /api/settings` | Cấu hình; PUT chấp nhận một phần |
 | `POST,DELETE /api/cookies/{platform}` | Multipart `file` hoặc xóa cookies |
 | `POST /api/engine/update` | Gửi task cập nhật, trả `task_id` |
@@ -222,4 +225,4 @@ Thêm extractor: triển khai `Extractor`, đăng ký trong `EXTRACTORS`, khai b
 - Kiểm tra Chromium ở 1440px và 390px: i18n, theme, tabs, filters, settings, history; không có lỗi JavaScript hoặc tràn ngang.
 - Resolve/quét kênh/tải MP4, chuyển MP3, bỏ qua qua archive, SSE và ZIP đã được kiểm tra với video YouTube công khai; cập nhật yt-dlp qua worker thành công.
 - Một task tải bị gián đoạn khi thay container đã tự được điều phối lại và hoàn tất, xác nhận cơ chế phục hồi stale job.
-- TikTok/Douyin/Bilibili đã kiểm tra routing và resolve bằng mock; chưa xác nhận tải thực tế với cookies của người dùng trên ba nền tảng này.
+- Bilibili đã xác nhận tải thực tế video `BV17gyWzfEoD` từ link `/zh-Hans/video/…`, MP4 1080p có hình và tiếng, bật transcript khi không có phụ đề. TikTok/Douyin đã kiểm tra routing và resolve bằng mock; chưa xác nhận tải thực tế với cookies của người dùng trên hai nền tảng này.

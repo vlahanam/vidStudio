@@ -39,7 +39,7 @@ test('pending jobs survive reloads, independently of the visible job list', asyn
   assert.deepEqual(saved, [job.id]);
 });
 
-test('failed saves require an explicit retry and never loop automatically', async () => {
+test('permission failures wait and automatically save after access is granted', async () => {
   const queue = new AutomaticZipDownloads(storage());
   queue.watch(job.id);
   let attempts = 0;
@@ -47,11 +47,88 @@ test('failed saves require an explicit retry and never loop automatically', asyn
   const save = async () => { attempts++; throw new DOMException('', 'NotAllowedError'); };
   await queue.check(async () => job, save, () => errors++);
   await queue.check(async () => job, save, () => errors++);
-  assert.equal(attempts, 1);
-  assert.equal(errors, 1);
-  queue.watch(job.id, true);
-  await queue.check(async () => job, async () => attempts++, unexpectedError);
   assert.equal(attempts, 2);
+  assert.equal(errors, 1);
+  await queue.check(async () => job, async () => attempts++, unexpectedError);
+  assert.equal(attempts, 3);
+});
+
+test('a previously empty job automatically saves files added by repair', async () => {
+  const queue = new AutomaticZipDownloads(storage());
+  queue.watch(job.id);
+  const saved = [];
+  await queue.check(async () => ({ ...job, tasks: [] }), async j => saved.push(j.id), unexpectedError);
+  await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  assert.deepEqual(saved, [job.id]);
+});
+
+test('network failures retry with backoff and finish without a download click', async () => {
+  let now = 1000;
+  const queue = new AutomaticZipDownloads(storage(), () => now);
+  queue.watch(job.id);
+  let attempts = 0;
+  const saved = [];
+  const save = async j => {
+    if (++attempts === 1) throw new TypeError('Failed to fetch');
+    saved.push(j.id);
+  };
+  await queue.check(async () => job, save, () => {});
+  await queue.check(async () => job, save, unexpectedError);
+  assert.equal(attempts, 1);
+  now += 3000;
+  await queue.check(async () => job, save, unexpectedError);
+  await queue.check(async () => job, save, unexpectedError);
+  assert.equal(attempts, 2);
+  assert.deepEqual(saved, [job.id]);
+});
+
+test('a server request enrolls a finished job once without enrolling other history', async () => {
+  const store = storage();
+  const queue = new AutomaticZipDownloads(store);
+  const saved = [];
+  queue.request(job.id, 'request-1');
+  await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  const reloaded = new AutomaticZipDownloads(store);
+  reloaded.request(job.id, 'request-1');
+  await reloaded.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  assert.deepEqual(saved, [job.id]);
+});
+
+test('a reload recovers an interrupted transfer after acquiring its Web Lock', async () => {
+  const store = storage();
+  store.setItem('vidstudio-auto-zip:' + job.id, 'claimed');
+  const saved = [];
+  const queue = new AutomaticZipDownloads(store);
+  let locked = false;
+  await queue.check(async () => job, async j => { assert.equal(locked, true); saved.push(j.id); }, unexpectedError,
+    async (_, action) => { locked = true; await action(); locked = false; }, true);
+  await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  assert.deepEqual(saved, [job.id]);
+});
+
+test('a manual ZIP save completes the automatic queue across reloads', async () => {
+  const store = storage();
+  const queue = new AutomaticZipDownloads(store);
+  queue.request(job.id, 'request-1');
+  queue.markSaved(job.id);
+  const reloaded = new AutomaticZipDownloads(store);
+  reloaded.request(job.id, 'request-1');
+  let saves = 0;
+  await reloaded.check(async () => job, async () => saves++, unexpectedError, async (_, action) => action(), true);
+  assert.equal(saves, 0);
+});
+
+test('server requests save once when storage writes are blocked', async () => {
+  const store = storage();
+  store.setItem = () => { throw new DOMException('', 'QuotaExceededError'); };
+  const queue = new AutomaticZipDownloads(store);
+  const saved = [];
+  queue.request(job.id, 'request-1');
+  await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  queue.request(job.id, 'request-1');
+  await queue.check(async () => job, async j => saved.push(j.id), unexpectedError);
+  assert.deepEqual(saved, [job.id]);
 });
 
 test('does not download old history or finished jobs without files', async () => {

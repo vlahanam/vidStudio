@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, Response
 from starlette.background import BackgroundTask
 from sqlalchemy import select
 from app.config import config
@@ -131,6 +131,16 @@ def list_jobs(q: str = '', platform: str = '', status: str = '', page: int = Que
         return {'items': [serialize_job(j) for j in rows[:page_size]], 'has_more': len(rows) > page_size, 'page': page}
 
 
+@router.get('/auto-downloads')
+def automatic_download_requests():
+    with Session() as db:
+        jobs = db.scalars(select(Job).where(
+            Job.status.in_(['completed', 'failed']),
+            Job.options['_auto_zip_request'].as_string().is_not(None),
+        ).order_by(Job.created_at.desc())).all()
+        return {'items': [serialize_job(job) for job in jobs]}
+
+
 @router.get('/jobs/{job_id}')
 def job_detail(job_id: str):
     with Session() as db:
@@ -141,6 +151,16 @@ def job_detail(job_id: str):
 
 @router.post('/jobs/{job_id}/{action}')
 def job_action(job_id: str, action: str):
+    if action == 'auto-save':
+        with Session() as db:
+            job = db.get(Job, job_id)
+            if not job: raise HTTPException(404, 'Job not found')
+            if job.status not in {'completed', 'failed'} or not any(t.status == 'completed' and t.files for t in job.tasks):
+                raise HTTPException(409, 'Chưa có file để tự lưu / No completed files to save')
+            from uuid import uuid4
+            job.options = job.options | {'zip': True, '_auto_zip_request': str(uuid4())}
+            db.commit()
+            return serialize_job(job)
     if action not in {'pause', 'resume', 'cancel', 'retry'}: raise HTTPException(404)
     try: return control_job(job_id, action)
     except LookupError: raise HTTPException(404, 'Job not found') from None
@@ -194,6 +214,20 @@ def download_file(task_id: str, index: int = Query(0, ge=0)):
         except ValueError: raise HTTPException(403) from None
         if not path.is_file(): raise HTTPException(410, 'File expired')
         return FileResponse(path, filename=path.name)
+
+
+@router.head('/jobs/{job_id}/zip')
+def zip_metadata(job_id: str):
+    with Session() as db:
+        job = db.get(Job, job_id)
+        if not job: raise HTTPException(404)
+        if any(t.status in {'queued', 'scheduled', 'downloading', 'paused'} for t in job.tasks): raise HTTPException(409)
+        from app.services.bundles import bundle_entries, bundle_path, cached_bundle_name
+        if not bundle_entries(job): raise HTTPException(404)
+        cached = bundle_path(job_id)
+        name = cached_bundle_name(cached)
+        if name: return FileResponse(cached, filename=name)
+        return Response(status_code=204)
 
 
 @router.get('/jobs/{job_id}/zip')

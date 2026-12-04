@@ -27,12 +27,21 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       ...({ duplex: 'half' } as Record<string, string>), signal: request.signal,
     });
     const out = new Headers();
-    for (const key of ['content-type', 'content-disposition', 'cache-control', 'x-accel-buffering', 'retry-after']) {
+    for (const key of ['content-type', 'content-disposition', 'cache-control', 'x-accel-buffering', 'retry-after', 'etag', 'last-modified']) {
       const value = response.headers.get(key); if (value) out.set(key, value);
+    }
+    if (!response.headers.get('content-encoding')) {
+      const size = response.headers.get('content-length');
+      if (size) {
+        out.set('content-length', size);
+        // Next.js strips Content-Length from HEAD responses with no body.
+        // Preserve file size separately for browser-side download verification.
+        if (response.headers.has('content-disposition')) out.set('x-download-size', size);
+      }
     }
     return new Response(response.body, { status: response.status, headers: out });
   } catch {
     return Response.json({ detail: 'API chưa sẵn sàng / API unavailable. Please try again.' }, { status: 503 });
   }
 }
-export { proxy as GET, proxy as POST, proxy as PUT, proxy as DELETE };
+export { proxy as GET, proxy as HEAD, proxy as POST, proxy as PUT, proxy as DELETE };

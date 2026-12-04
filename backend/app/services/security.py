@@ -28,6 +28,9 @@ def classify_url(url: str) -> tuple[str, str, str]:
     except (ValueError, StopIteration):
         raise ValueError('Chỉ hỗ trợ URL HTTPS của YouTube, TikTok, Douyin, Bilibili.') from None
     path = p.path or '/'
+    if platform == 'bilibili' and host in {'bilibili.com', 'www.bilibili.com', 'm.bilibili.com'}:
+        # Localized links otherwise fall through to yt-dlp's generic extractor.
+        path = re.sub(r'^/(?:[a-z]{2}(?:-[A-Za-z]{2,4})?)/(?=video/)', '/', path)
     if path == '/' and host not in SHORT_HOSTS:
         raise ValueError('Hãy nhập URL video, kênh hoặc playlist cụ thể.')
     kind = 'video'

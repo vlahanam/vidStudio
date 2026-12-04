@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from pathlib import Path
+import pytest
 
 from app.api.schemas import Options
 from app.services.transcripts import transcript_language, transcript_text
@@ -8,6 +9,8 @@ from app.services.transcripts import transcript_language, transcript_text
 def test_defaults_and_language_fallback():
     assert Options().thumbnail and Options().transcript
     assert transcript_language({'subtitles': {'live_chat': [{}]}}) is None
+    assert transcript_language({'subtitles': {'danmaku': [{'ext': 'xml'}]}}) is None
+    assert transcript_language({'subtitles': {'danmaku': [{'ext': 'xml'}], 'zh-CN': [{}]}}) == 'zh-CN'
     assert transcript_language({'subtitles': {'vi': [], 'ja': [{}]}}) == 'ja'
     assert transcript_language({'subtitles': {'fr': [{}], 'en-US': [{}]}, 'automatic_captions': {'vi': [{}]}}) == 'en-US'
 
@@ -58,6 +61,42 @@ def test_runner_skips_missing_transcript_before_download(monkeypatch, tmp_path):
     runner.main({'action': 'download', 'url': 'https://youtu.be/no-captions', 'job_id': 'job', 'task_id': 'task', 'options': {}})
     assert events == [{'event': 'complete', 'files': [], 'skipped': True}]
     assert not (tmp_path / 'archive').exists()
+
+
+@pytest.mark.parametrize('part', [1, 'all'])
+def test_bilibili_downloads_parts_without_captions(monkeypatch, tmp_path, part):
+    from app.services import runner
+    events, languages = [], []
+    entries = [
+        {'id': 'part1', 'title': 'With captions', 'subtitles': {'zh-CN': [{}]}},
+        {'id': 'part2', 'title': 'Without captions', 'subtitles': {'danmaku': [{'ext': 'xml'}]}},
+    ]
+    if part == 1:
+        entries = entries[1:]
+
+    class FakeYDL:
+        def __init__(self, opts): self.params = opts
+        def __enter__(self): return self
+        def __exit__(self, *_): pass
+        def add_post_processor(self, _): pass
+        def extract_info(self, *_args, **_kwargs): return {'entries': entries}
+        def process_ie_result(self, *_args, **_kwargs):
+            languages.append(self.params['subtitleslangs'])
+            assert self.params['writesubtitles'] == bool(self.params['subtitleslangs'])
+            assert self.params['writeautomaticsub'] == bool(self.params['subtitleslangs'])
+            path = Path(self.params['outtmpl']['default'].replace('%(ext)s', 'mp4'))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'media')
+
+    monkeypatch.setattr(runner, 'SessionYoutubeDL', FakeYDL)
+    monkeypatch.setattr(runner, 'expand_url', lambda url: ('bilibili', 'video', url))
+    monkeypatch.setattr(runner, 'config', SimpleNamespace(data_dir=tmp_path))
+    monkeypatch.setattr(runner, 'emit', events.append)
+    monkeypatch.setattr(runner, 'get_settings', lambda: SimpleNamespace(proxy='', download_dir='downloads', max_file_mb=0, max_duration=0, rate_limit_kbps=0, filename_template='{id}.{ext}'))
+    runner.main({'action': 'download', 'url': 'https://www.bilibili.com/video/BV17gyWzfEoD/', 'job_id': 'job', 'task_id': 'task', 'options': {'transcript': True, 'part': part}})
+    assert languages == ([['zh\\-CN'], []] if part == 'all' else [[]])
+    assert events[-1]['skipped'] is False
+    assert len(events[-1]['files']) == len(entries)
 
 
 def test_real_ytdlp_writes_transcript_and_keeps_thumbnail(tmp_path):

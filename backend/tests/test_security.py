@@ -15,6 +15,11 @@ from app.services.security import classify_url, safe_segment, contained, output_
 def test_classify(url, platform, kind):
     assert classify_url(url)[:2] == (platform, kind)
 
+@pytest.mark.parametrize('locale', ['zh-Hans', 'zh-Hant', 'en', 'en-US'])
+def test_bilibili_localized_video_url(locale):
+    url = f'https://www.bilibili.com/{locale}/video/BV17gyWzfEoD/?p=2&trackid=example'
+    assert classify_url(url) == ('bilibili', 'video', 'https://www.bilibili.com/video/BV17gyWzfEoD/?p=2&trackid=example')
+
 @pytest.mark.parametrize('url', ['http://youtube.com/watch?v=x', 'https://youtube.com.evil.com/a', 'https://127.0.0.1/a', 'https://localhost/a', 'https://youtube.com:8080/a', 'https://user:pass@youtube.com/a', 'https://youtube.com\\@evil.com/a', 'file:///etc/passwd', 'https://youtube.com/'])
 def test_reject(url):
     with pytest.raises(ValueError): classify_url(url)

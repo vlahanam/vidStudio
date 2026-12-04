@@ -5,8 +5,11 @@ from urllib.parse import parse_qs, urlsplit
 
 
 def transcript_language(info: dict) -> str | None:
-    manual = {k: v for k, v in (info.get('subtitles') or {}).items() if v and k != 'live_chat'}
-    automatic = {k: v for k, v in (info.get('automatic_captions') or {}).items() if v and k != 'live_chat'}
+    # Bilibili's danmaku XML is viewer commentary, not speech captions, and
+    # ffmpeg cannot convert it into a transcript.
+    excluded = {'live_chat', 'danmaku'}
+    manual = {k: v for k, v in (info.get('subtitles') or {}).items() if v and k not in excluded}
+    automatic = {k: v for k, v in (info.get('automatic_captions') or {}).items() if v and k not in excluded}
     native = {k: v for k, v in automatic.items() if any(not parse_qs(urlsplit(t.get('url', '')).query).get('tlang') for t in v)}
     # Translated automatic captions make extra server requests and can fail with
     # 429 even when the original transcript is available.

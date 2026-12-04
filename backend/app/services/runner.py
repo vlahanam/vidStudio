@@ -93,6 +93,9 @@ def main(payload: dict):
         return
     if platform == 'bilibili':
         opts['noplaylist'] = False
+        # Bilibili's CDN can reject full-file requests with 403 while accepting
+        # byte ranges. Let yt-dlp download and resume media in bounded chunks.
+        opts['http_chunk_size'] = 10 * 1024 * 1024
     task_id = payload['task_id']
     options = payload['options']
     root = contained(config.data_dir, options.get('_download_dir', settings.download_dir)) / payload['job_id'] / task_id
@@ -152,10 +155,14 @@ def main(payload: dict):
                 item = ydl.extract_info(child_url, download=False)
             if transcript:
                 language = transcript_language(item)
-                if language is None:
+                if language is None and platform != 'bilibili':
                     skip_count += 1
                     continue
-                ydl.params['subtitleslangs'] = [re.escape(language)]
+                # Bilibili videos often have burned-in captions only. Still save
+                # the video, and never reuse the preceding part's subtitle language.
+                ydl.params['subtitleslangs'] = [re.escape(language)] if language else []
+                ydl.params['writesubtitles'] = language is not None
+                ydl.params['writeautomaticsub'] = language is not None
             if item.get('is_live') or (settings.max_duration and (item.get('duration') or 0) > settings.max_duration):
                 raise ValueError('DURATION_LIMIT')
             archive_key = f'{platform} {item["id"]}'
