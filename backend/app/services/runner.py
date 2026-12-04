@@ -168,10 +168,18 @@ def main(payload: dict):
 
 
 if __name__ == '__main__':
+    payload = {}
     try:
-        main(json.loads(sys.stdin.readline()))
+        payload = json.loads(sys.stdin.readline())
+        main(payload)
     except Exception as exc:
         # Parent maps this to a safe friendly error. No raw exception is persisted or logged.
         from app.services.errors import friendly_error, retryable
-        emit({'error': friendly_error(str(exc)), 'retryable': retryable(str(exc))})
+        platform, cookies_available = None, None
+        try:
+            platform, _, _ = classify_url(payload['url'])
+            cookies_available = (config.data_dir / 'cookies' / f'{platform}.txt').is_file()
+        except (KeyError, TypeError, ValueError):
+            pass
+        emit({'error': friendly_error(str(exc), platform=platform, cookies_available=cookies_available), 'retryable': retryable(str(exc))})
         sys.exit(1)

@@ -30,6 +30,40 @@ test('denied permission never starts a download', async () => {
   await assert.rejects(saveInDownloadFolder({ async requestPermission() { return 'denied'; } }, '/unused', 'video.mp4'), { name: 'NotAllowedError' });
 });
 
+test('automatic saving uses existing permission and never opens a permission prompt', async () => {
+  const previousFetch = globalThis.fetch;
+  let prompted = false;
+  let fetched = false;
+  const directory = {
+    async queryPermission() { return 'prompt'; },
+    async requestPermission() { prompted = true; return 'granted'; },
+  };
+  globalThis.fetch = async () => { fetched = true; throw new Error('unexpected fetch'); };
+  try {
+    await assert.rejects(saveInDownloadFolder(directory, '/unused', 'video.zip', false), { name: 'NotAllowedError' });
+    assert.equal(prompted, false);
+    assert.equal(fetched, false);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
+test('automatic saving streams ZIP into an already-authorized folder', async () => {
+  const previousFetch = globalThis.fetch;
+  const bytes = [];
+  const directory = {
+    async queryPermission() { return 'granted'; },
+    async requestPermission() { throw new Error('Must not prompt in the background'); },
+    async getFileHandle(_, options) {
+      if (!options?.create) throw new DOMException('', 'NotFoundError');
+      return { async createWritable() { return new WritableStream({ write(chunk) { bytes.push(...chunk); } }); } };
+    },
+  };
+  globalThis.fetch = async () => new Response(new Uint8Array([80, 75, 3, 4]));
+  try {
+    await saveInDownloadFolder(directory, '/api/jobs/job/zip', 'video.zip', false);
+    assert.deepEqual(bytes, [80, 75, 3, 4]);
+  } finally { globalThis.fetch = previousFetch; }
+});
+
 test('failed server responses never create a local file', async () => {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response('missing', { status: 404 });

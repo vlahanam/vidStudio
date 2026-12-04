@@ -62,7 +62,7 @@ Cài đặt lưu trong SQLite. Thư mục dữ liệu Docker volume `vidstudio_s
   celerybeat-schedule*        # lịch điều phối và dọn file
 ```
 
-**Cài đặt → Tải xuống & lưu trữ → Thư mục lưu trên máy tính → Chọn thư mục** mở hộp thoại chọn thư mục Windows trong Chrome/Edge tại `localhost` hoặc HTTPS. Khi bấm **Tải file** hoặc **Tải ZIP**, file được ghi vào thư mục đã chọn; file trùng tên được thêm hậu tố số. Trình duyệt ghi nhớ lựa chọn và có thể hỏi lại quyền ghi. Bấm nút xóa cạnh thư mục để quay về cách tải mặc định. Video vẫn được xử lý trên máy chủ trước khi bạn tải về máy.
+**Cài đặt → Tải xuống & lưu trữ → Thư mục lưu trên máy tính → Chọn thư mục** mở hộp thoại chọn thư mục Windows trong Chrome/Edge tại `localhost` hoặc HTTPS. Tùy chọn **Tự tạo ZIP và tải về khi hoàn tất** được bật mặc định: khi toàn bộ lượt tải hoàn tất, ứng dụng tự tạo ZIP và lưu vào thư mục đã chọn. Nếu chưa chọn thư mục, ZIP được tải qua trình duyệt. **Giữ trang mở** và cho phép tải xuống tự động nếu Chrome/Edge hỏi. Nếu quyền ghi thư mục hết hiệu lực, bấm **Tải ZIP** trong Hàng đợi để cấp lại quyền và tải thủ công. File trùng tên được thêm hậu tố số. Có thể tắt tùy chọn tự tải ZIP trước khi tạo lượt tải mới. Các lượt tải cũ đã hoàn tất không tự tải lại khi mở Lịch sử. Trình duyệt ghi nhớ lựa chọn và có thể hỏi lại quyền ghi. Bấm nút xóa cạnh thư mục để quay về cách tải mặc định. Video vẫn được xử lý trên máy chủ trước khi bạn tải về máy.
 
 Thư mục trên máy chủ là đường dẫn tương đối bên trong `/data`, ví dụ `downloads` hoặc `media`. Mẫu tên mặc định:
 

@@ -1,5 +1,6 @@
 export type DownloadDirectory = FileSystemDirectoryHandle & {
   requestPermission(options: { mode: 'readwrite' }): Promise<PermissionState>;
+  queryPermission?(options: { mode: 'readwrite' }): Promise<PermissionState>;
 };
 
 type PickerWindow = Window & {
@@ -42,9 +43,13 @@ export function downloadName(name: string): string {
   return /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(clean) ? '_' + clean : clean;
 }
 
-export async function saveInDownloadFolder(directory: DownloadDirectory, url: string, filename: string): Promise<void> {
-  // Request permission before fetch, while the download click still has user activation.
-  if (await directory.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+export async function saveInDownloadFolder(directory: DownloadDirectory, url: string, filename: string, interactive = true): Promise<void> {
+  // Automatic saves cannot open a permission prompt without a user gesture.
+  // Manual saves may request it while the download click still has activation.
+  const permission = interactive
+    ? await directory.requestPermission({ mode: 'readwrite' })
+    : await directory.queryPermission?.({ mode: 'readwrite' });
+  if (permission !== 'granted') {
     throw new DOMException('Folder permission denied', 'NotAllowedError');
   }
   const response = await fetch(url);
