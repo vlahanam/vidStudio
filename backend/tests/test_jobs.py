@@ -19,6 +19,9 @@ class Pipeline:
 
 @pytest.fixture
 def client(monkeypatch):
+    from conftest import TEMP
+    # Refuse schema resets unless the test-only database was configured.
+    assert engine.url.database == str(Path(TEMP.name) / 'test.db')
     import app.main as main
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
@@ -145,6 +148,7 @@ def test_zip_timestamp_slug_layout_and_legacy_cache(client, monkeypatch):
     old = bundles.bundle_path(job['id'])
     old.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(old, 'w') as archive:
+        archive.comment = b'vidstudio-slug-v1:1024241242026'
         archive.writestr('old-layout.mp4', b'old')
     response = client.get(f'/api/jobs/{job["id"]}/zip')
     assert response.headers['content-disposition'] == 'attachment; filename="1024241242026.zip"'
@@ -156,6 +160,38 @@ def test_zip_timestamp_slug_layout_and_legacy_cache(client, monkeypatch):
     assert cached.headers['content-disposition'] == response.headers['content-disposition']
     with zipfile.ZipFile(io.BytesIO(cached.content)) as archive:
         assert set(archive.namelist()) == expected
+
+
+def test_zip_long_korean_names_are_compatible_with_windows(tmp_path):
+    import unicodedata
+    import zipfile
+    from types import SimpleNamespace
+    from app.config import config
+    from app.services import bundles
+
+    # NFKD used to expand Korean syllables into multiple characters, producing
+    # ZIP paths longer than Explorer can read even though their CRCs are valid.
+    title = '리정 미모의 축복은 끝이 없는 챌린지 ' * 5
+    filenames = ['리정미모축복' * 10 + ending for ending in ('a.ko-orig.txt', 'b.ko-orig.txt')]
+    tasks = []
+    for index in range(2):
+        files = []
+        for filename in filenames:
+            path = config.data_dir / str(index) / filename
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b'video-content')
+            files.append(str(path.relative_to(config.data_dir)))
+        tasks.append(SimpleNamespace(title=title, status='completed', files=files))
+    entries = bundles.bundle_entries(SimpleNamespace(tasks=tasks))
+    target = tmp_path / 'windows.zip'
+    bundles.write_bundle(target, entries)
+    with zipfile.ZipFile(target) as archive:
+        names = archive.namelist()
+        assert len(names) == len(set(names)) == 4
+        assert all(len(name.encode('utf-8')) < 240 for name in names)
+        assert all(unicodedata.is_normalized('NFC', name) for name in names)
+        assert all(name.endswith('.txt') for name in names)
+        assert all(archive.read(name) == b'video-content' for name in names)
 
 
 def test_auth_and_csrf(client, monkeypatch):
@@ -273,3 +309,57 @@ def test_settings_support_unlimited_downloads(client):
     response = client.put('/api/settings', json={'max_file_mb': 0, 'max_duration': 0, 'rate_limit_kbps': 0})
     assert response.status_code == 200
     assert all(response.json()[key] == 0 for key in ('max_file_mb', 'max_duration', 'rate_limit_kbps'))
+
+
+def test_download_channel_by_filters_without_preview(client, monkeypatch):
+    monkeypatch.setattr(routes, 'expand_url', lambda _: ('youtube', 'channel', 'https://youtube.com/@abc/shorts'))
+    entries = [
+        {'id': 'a', 'url': 'https://youtu.be/a', 'duration': 5, 'view_count': 1000},
+        {'id': 'b', 'url': 'https://youtu.be/b', 'duration': 50, 'view_count': 50},
+        {'id': 'c', 'url': 'https://youtu.be/c', 'duration': 50, 'view_count': 1000},
+        {'id': 'd', 'url': 'https://youtu.be/d', 'duration': None, 'view_count': 1000},
+        {'id': 'e', 'url': 'https://youtu.be/e', 'duration': 50, 'view_count': 1000},
+    ]
+    calls = []
+
+    def scan(url, start, end):
+        calls.append((url, start, end))
+        return {'entries': entries[start - 1:end]}
+
+    monkeypatch.setattr(routes.EXTRACTORS['youtube'], 'scan', scan)
+    response = client.post('/api/jobs', json={
+        'channel': {'url': 'https://youtube.com/@abc/shorts', 'tab': 'shorts', 'page_size': 2,
+                    'filters': {'max_count': 4, 'min_duration': 10, 'max_duration': 60, 'min_views': 100}},
+        'options': {'format': 'mp3', 'zip': True},
+    })
+    assert response.status_code == 201
+    job = response.json()
+    assert [t['url'] for t in job['tasks']] == ['https://youtu.be/c']
+    assert job['options']['format'] == 'mp3'
+    assert job['options']['zip'] is True
+    assert calls == [('https://youtube.com/@abc/shorts', 1, 3), ('https://youtube.com/@abc/shorts', 3, 5)]
+
+
+def test_channel_no_matches_does_not_create_job(client, monkeypatch):
+    monkeypatch.setattr(routes, 'scan_channel', lambda _: {'items': [], 'has_more': False})
+    response = client.post('/api/jobs', json={'channel': {'url': 'https://youtube.com/@abc'}})
+    assert response.status_code == 422
+    assert 'No matching videos' in response.json()['detail']
+    assert client.get('/api/jobs').json()['items'] == []
+
+
+@pytest.mark.parametrize('suffix,expected', [('shorts', 'shorts'), ('streams', 'streams'), ('live', 'streams'), ('videos', 'videos')])
+def test_channel_job_respects_explicit_url_tab(client, monkeypatch, suffix, expected):
+    url = f'https://www.youtube.com/@yyyoungggggg/{suffix}'
+    monkeypatch.setattr(routes, 'expand_url', lambda _: ('youtube', 'channel', url))
+    scanned = []
+
+    def scan(source, start, end):
+        scanned.append(source)
+        return {'entries': [{'id': 'a', 'url': 'https://youtu.be/a'}]}
+
+    monkeypatch.setattr(routes.EXTRACTORS['youtube'], 'scan', scan)
+    response = client.post('/api/jobs', json={'urls': [], 'channel': {'url': url, 'tab': 'videos'}})
+    assert response.status_code == 201
+    assert response.json()['total'] == 1
+    assert scanned == [f'https://www.youtube.com/@yyyoungggggg/{expected}']

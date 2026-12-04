@@ -40,8 +40,13 @@ def scan_channel(body: ScanRequest):
             from urllib.parse import urlsplit, urlunsplit
             p = urlsplit(url)
             parts = p.path.rstrip('/').split('/')
-            if parts[-1] in {'videos', 'shorts', 'streams', 'live'}: parts.pop()
-            url = urlunsplit((p.scheme, p.netloc, '/'.join(parts) + '/' + body.tab, p.query, ''))
+            # An explicit channel URL identifies the requested content even if
+            # an older client sends the default tab='videos'.
+            tab = body.tab
+            if parts[-1] in {'videos', 'shorts', 'streams', 'live'}:
+                tab = parts.pop()
+                if tab == 'live': tab = 'streams'
+            url = urlunsplit((p.scheme, p.netloc, '/'.join(parts) + '/' + tab, p.query, ''))
         start = (body.page - 1) * body.page_size + 1
         if start > body.filters.max_count:
             return {'items': [], 'page': body.page, 'has_more': False, 'unknown_fields': []}
@@ -92,6 +97,8 @@ def create_job(body: JobRequest):
             if not result['has_more'] or len(urls) >= config.max_batch: break
             channel.page += 1
     urls = list(dict.fromkeys(urls))
+    if body.channel and not urls:
+        raise HTTPException(422, 'Không tìm thấy video phù hợp. Thử đổi bộ lọc hoặc cookies. / No matching videos. Try different filters or cookies.')
     if not urls or len(urls) > config.max_batch:
         raise HTTPException(422, f'Cần từ 1 đến {config.max_batch} URL / Invalid URL count')
     normalized = []

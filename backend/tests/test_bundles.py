@@ -17,4 +17,4 @@ def test_vietnamese_slugs_and_safe_folders():
     assert bundles.video_slug('Đừng / yêu_một lần: nữa?!') == 'Dung-yeu-mot-lan-nua'
     assert bundles.video_slug('../../') == 'Video'
     assert bundles.video_slug('CON') == 'Video-CON'
-    assert len(bundles.video_slug('a' * 200)) == 120
+    assert len(bundles.video_slug('a' * 200).encode('utf-8')) <= 80
